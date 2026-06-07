@@ -27,13 +27,11 @@ import config  # Load environment variables
 import uuid
 from typing import Dict
 
-# Import our 3 agent nodes
-from nodes.researcher import research
-from nodes.writer import write_blog
-from nodes.publisher import publish_to_devto
+# Import the compiled LangGraph
+from graph.graph import compiled_graph
 
 
-app = FastAPI(title="Simple Blog Agent with Dev.to Publishing", version="1.0")
+app = FastAPI(title="Simple Blog Agent with Dev.to Publishing (LangGraph)", version="1.0")
 
 # Enable CORS for all origins (allow HTTPscoth/HTTPie/browsers to call the API)
 app.add_middleware(
@@ -80,9 +78,9 @@ def generate_blog(request: BlogRequest):
     """
     Step 1: Research → Write → Return draft for user approval
     
-    This runs the first 2 nodes:
-    1. Researcher: Searches web and synthesizes findings
-    2. Writer: Turns research into a blog post
+    Uses LangGraph to orchestrate the workflow:
+    1. researcher_node: Searches web and synthesizes findings
+    2. writer_node: Turns research into a blog post
     
     Returns the blog content as a DRAFT for user review.
     User must then call POST /blog/publish/{draft_id} to publish.
@@ -94,17 +92,23 @@ def generate_blog(request: BlogRequest):
         raise HTTPException(status_code=400, detail="Topic must be at least 3 characters")
     
     try:
-        # STEP 1: Research
+        # STEP 1 & 2: Run researcher and writer nodes via LangGraph
         print(f"\n{'='*60}")
         print(f"Starting agent flow for topic: {topic}")
         print(f"{'='*60}\n")
         
-        research_summary = research(topic)
+        # Invoke the graph with initial state
+        result = compiled_graph.invoke({
+            "topic": topic,
+            "action": "generate"
+        })
         
-        # STEP 2: Write
-        blog_data = write_blog(topic, research_summary)
-        title = blog_data["title"]
-        content = blog_data["content"]
+        # Check for errors
+        if result.get("error"):
+            raise HTTPException(status_code=500, detail=result["error"])
+        
+        title = result.get("blog_title", f"Blog Post: {topic}")
+        content = result.get("blog_content", "")
         
         # Store draft for approval
         draft_id = str(uuid.uuid4())
@@ -128,6 +132,8 @@ def generate_blog(request: BlogRequest):
             message="Blog draft generated! Review the content and call POST /blog/publish/{draft_id} to publish to Dev.to."
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"\n✗ ERROR: {str(e)}\n")
         raise HTTPException(status_code=500, detail=str(e))
@@ -141,7 +147,7 @@ def publish_blog(draft_id: str):
     After user reviews the draft from /blog/generate, they call this endpoint
     to publish it to Dev.to (free blogging platform).
     
-    This runs the final node:
+    Uses LangGraph to run the publisher_node:
     3. Publisher: Posts to Dev.to
     
     Returns the published Dev.to URL.
@@ -164,8 +170,28 @@ def publish_blog(draft_id: str):
         print(f"Publishing to Dev.to...")
         print(f"{'='*60}\n")
         
-        # STEP 3: Publish to Dev.to
-        devto_url = publish_to_devto(title, content)
+        # STEP 3: Run publisher node via LangGraph
+        result = compiled_graph.invoke({
+            "blog_title": title,
+            "blog_content": content,
+            "action": "publish",
+            "draft_id": draft_id
+        })
+        
+        # Check for errors
+        if result.get("error"):
+            error_msg = result["error"]
+            
+            # If it's a Dev.to duplicate title error, return 422 instead of 500
+            if "already been used" in error_msg.lower() or "recently published" in error_msg.lower():
+                raise HTTPException(
+                    status_code=422,
+                    detail=error_msg
+                )
+            else:
+                raise HTTPException(status_code=500, detail=error_msg)
+        
+        devto_url = result.get("devto_url", "")
         
         # Clean up the draft after publishing
         del drafts[draft_id]
@@ -180,6 +206,8 @@ def publish_blog(draft_id: str):
             message="Blog successfully published to Dev.to!"
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"\n✗ ERROR: {str(e)}\n")
         raise HTTPException(status_code=500, detail=str(e))
