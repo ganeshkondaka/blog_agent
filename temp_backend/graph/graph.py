@@ -17,7 +17,7 @@ def route_action(state: AgentState):
     """
     Conditional router: Determine which node to start with based on action.
     
-    - action='generate': Start with researcher to search and write
+    - action='generate': Start with researcher to search and write (skip publisher)
     - action='publish': Start directly with publisher (blog already written)
     """
     action = state.get("action", "generate")
@@ -25,7 +25,22 @@ def route_action(state: AgentState):
     if action == "publish":
         return "publisher"  # Skip research & writing, go straight to publish
     else:
-        return "researcher"  # Full flow: research → write → publish
+        return "researcher"  # Start with research → write → (skip publish)
+
+
+def route_after_write(state: AgentState):
+    """
+    Conditional router: After writing, decide whether to publish.
+    
+    - action='generate': Go to END (save draft, wait for user approval)
+    - action='publish': Go to publisher node
+    """
+    action = state.get("action", "generate")
+    
+    if action == "publish":
+        return "publisher"  # User approved, now publish
+    else:
+        return END  # Save as draft, don't publish yet
 
 
 def build_graph():
@@ -34,9 +49,9 @@ def build_graph():
     
     Supports two modes via conditional routing:
     1. GENERATE (action='generate'):
-       START → researcher_node → writer_node → publisher_node → END
+       START → researcher_node → writer_node → END (save as draft, NO publishing)
     2. PUBLISH (action='publish'):
-       START → publisher_node → END
+       START → publisher_node → END (publish to Dev.to)
     
     Returns: Compiled graph ready for invoke()
     """
@@ -53,9 +68,15 @@ def build_graph():
     # This allows the graph to route to different starting points
     workflow.add_conditional_edges(START, route_action)
     
-    # Add edges: researcher → writer → publisher → END
+    # Linear flow: researcher → writer (unconditional)
     workflow.add_edge("researcher", "writer")
-    workflow.add_edge("writer", "publisher")
+    
+    # After writing, conditionally decide whether to publish
+    # - If action='generate': END (save draft, wait for approval)
+    # - If action='publish': publisher (publish immediately)
+    workflow.add_conditional_edges("writer", route_after_write)
+    
+    # Publisher always goes to END
     workflow.add_edge("publisher", END)
     
     # Compile the graph
