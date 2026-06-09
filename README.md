@@ -309,3 +309,33 @@ streamlit run frontend/app.py
   No code changes needed — only the `QDRANT_URL` env var.
 - **Database migrations**: tables are auto-created on startup via SQLAlchemy's
   `create_all`. For production, add Alembic migrations under `backend/alembic/`.
+
+
+
+
+Clone or navigate to the project directory:
+
+cd fast-api
+Create a virtual environment:
+
+python -m venv venv
+Activate the virtual environment:
+
+On Windows:
+venv\Scripts\activate
+On macOS/Linux:
+source venv/bin/activate
+Install dependencies:
+
+pip install -r requirements.txt
+Alternatively, if starting fresh:
+
+pip install fastapi uvicorn
+(Optional) Generate requirements.txt (if not present or to update with current packages):
+
+pip freeze > requirements.txt
+This command captures all installed packages and their versions in the virtual environment, useful for sharing or reproducing the environment.
+
+Run the application:
+
+uvicorn main:app --reload
